@@ -242,6 +242,77 @@ export const captionSchema = {
   propertyOrdering: ['title', 'sentences'],
 };
 
+/* ---------- 行番号の付け直し ---------- */
+
+/** 字幕行と文で語の数え方をそろえる。効果音表記は数えず、伏せ字・補った語は1語と数える。 */
+function countWords(text) {
+  return String(text ?? '')
+    .replace(/\[\[\??.+?\]\]|\[ __ \]/g, ' W ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
+function indicesValid(sentences, count) {
+  let expected = 0;
+  for (const s of sentences) {
+    if (!Number.isInteger(s?.from) || !Number.isInteger(s?.to)) return false;
+    if (s.from !== expected || s.to < s.from) return false;
+    expected = s.to + 1;
+  }
+  return expected === count;
+}
+
+/**
+ * Gemini の行番号 (from / to) がずれていたら、語数から付け直す。
+ * 軽いモデルは番号を数え間違える (行を飛ばす・最後の番号を越える) が、文の中身は
+ * 合っていることが多い。作り直させると依頼が増えるうえ、また間違えることがあるので、
+ * 文の英語の語数を字幕行の語数に当てはめて番号を決める。文の境目は、その位置に
+ * いちばん近い字幕行の終わりに寄せる。短い文が続いて同じ行で終わるときは、つなぐ。
+ * 番号が正しければそのまま返す。文の中身が欠けていれば触らない (検証に任せる)。
+ */
+export function alignSentences(cues, sentences) {
+  const count = cues.length;
+  if (!Array.isArray(sentences) || !sentences.length || !count) return sentences;
+  if (indicesValid(sentences, count)) return sentences;
+  if (!sentences.every((s) => typeof s?.text === 'string' && typeof s?.ja === 'string')) {
+    return sentences;
+  }
+
+  // 字幕行の終わりまでの語数 (語の無い行しか無ければ、1行1語とみなす)
+  let weights = cues.map((c) => countWords(c.text));
+  if (!weights.some(Boolean)) weights = weights.map(() => 1);
+  const cueEnds = [];
+  weights.reduce((sum, w, j) => (cueEnds[j] = sum + w), 0);
+  const cueTotal = cueEnds.at(-1);
+
+  const sentWords = sentences.map((s) => Math.max(1, countWords(s.text)));
+  const sentTotal = sentWords.reduce((a, b) => a + b, 0);
+
+  const out = [];
+  let done = 0;
+  sentences.forEach((s, i) => {
+    done += sentWords[i];
+    const prevTo = out.length ? out.at(-1).to : -1;
+    let to = count - 1;
+    if (i < sentences.length - 1) {
+      const target = (done * cueTotal) / sentTotal;
+      to = prevTo < 0 ? 0 : prevTo;
+      for (let j = to + 1; j < count; j++) {
+        if (Math.abs(cueEnds[j] - target) < Math.abs(cueEnds[to] - target)) to = j;
+      }
+    }
+    if (to > prevTo) {
+      out.push({ ...s, from: prevTo + 1, to });
+    } else {
+      // この文の分の行が残っていない: 前の文につなぐ
+      const last = out.at(-1);
+      out[out.length - 1] = { ...last, text: `${last.text} ${s.text}`, ja: `${last.ja}${s.ja}` };
+    }
+  });
+  return out;
+}
+
 /**
  * 番号の使い方を確かめる。文言はそのまま再生成プロンプトに添える。
  * checkLength が false なら、まとめすぎ (長すぎる行) は見逃す (最後の試行で使う)。

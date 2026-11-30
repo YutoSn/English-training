@@ -88,6 +88,7 @@ import {
 } from './video.js';
 import { createPlayer } from './youtube.js';
 import {
+  alignSentences,
   buildCaptionPrompt,
   buildCaptionRequest,
   cuesInRange,
@@ -988,11 +989,26 @@ for (const type of ['touchmove', 'wheel']) {
   window.addEventListener(type, () => (video.manualScrollAt = Date.now()), { passive: true });
 }
 
+const GAS_TIMEOUT_MS = 6.5 * 60 * 1000;
+
 /** GAS 経由で Gemini に1回頼む。失敗は GasError (retriable 付き) か Error で返す。 */
 async function callGas(gasUrl, req) {
   // Content-Type を付けずに文字列で送る = text/plain の単純リクエスト。
   // GAS はプリフライト (OPTIONS) に答えられないので、これ以外の形だと CORS で落ちる。
-  const res = await fetch(gasUrl, { method: 'POST', body: JSON.stringify(req) });
+  // 応答が来ないまま止まらないよう、GAS の実行上限 (6分) を少し過ぎたら諦めて再試行する。
+  let res;
+  try {
+    res = await fetch(gasUrl, {
+      method: 'POST',
+      body: JSON.stringify(req),
+      signal: AbortSignal.timeout?.(GAS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw new GasError('GAS の応答がありませんでした (時間切れ)', { retriable: true });
+    }
+    throw err;
+  }
   if (!res.ok) throw new Error(`GAS に接続できませんでした (${res.status})`);
   let body;
   try {
@@ -1218,6 +1234,10 @@ async function requestCaptionPart({ gasUrl, token, cues, part }) {
     } catch (err) {
       if (retriable(err) && attempt < cfg.attempts) continue; // 切れたものは分けて頼み直す
       throw err;
+    }
+    // 行番号の数え間違いは作り直させずに、語数から付け直す (依頼を増やさない)。
+    if (set && typeof set === 'object') {
+      set = { ...set, sentences: alignSentences(cues, set.sentences) };
     }
     // 長すぎる行は作り直しの理由にするが、最後の試行では受け入れる (作成自体を失敗させない)。
     const errors = validateCaptionSet(set, cues.length, { checkLength: attempt < cfg.attempts });

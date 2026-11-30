@@ -585,10 +585,30 @@ export class GasError extends Error {
   }
 }
 
+/**
+ * 待っても直らない上限 (月の利用額の上限・1日の無料枠) なら、利用者向けの説明を返す。
+ * GAS はどの 429 も「再試行してよい」と返すが、これらは何度頼んでも失敗するだけ。
+ */
+export function quotaMessage(error) {
+  const text = String(error ?? '');
+  if (/spend(ing)? cap/i.test(text)) {
+    return (
+      'Gemini の今月の利用額が上限 (AI Studio の Spend cap) に達しました。' +
+      'https://ai.studio/spend で上限を上げるか、来月まで待ってください'
+    );
+  }
+  if (/429/.test(text) && /per ?day/i.test(text)) {
+    return 'Gemini の今日の無料枠を使い切りました。明日 (太平洋時間の0時、日本の16〜17時) 以降に試してください';
+  }
+  return null;
+}
+
 /** GAS の応答 ({ ok, text } | { ok:false, error }) から生成結果を取り出す。 */
 export function parseGasResponse(body) {
   if (!body || typeof body !== 'object') throw new GasError('GAS から想定外の応答が返りました');
   if (!body.ok) {
+    const quota = quotaMessage(body.error);
+    if (quota) throw new GasError(quota, { retriable: false });
     throw new GasError(body.error || 'GAS でエラーが起きました', {
       retriable: Boolean(body.retriable),
     });
