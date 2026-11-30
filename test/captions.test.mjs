@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  alignSentences,
   buildCaptionPrompt,
   buildCaptionRequest,
   captionSchema,
@@ -338,4 +339,50 @@ test('fillMasks は聞き取れた語を [[語]]、聞き取れなかった所�
   const masked = { ...line, text: 'It was [ __ ] cold.' };
   assert.equal(fillMasks(masked, { words: ['bloody'], ja: '寒' }).text, 'It was [[bloody]] cold.');
   assert.equal(fillMasks(masked, { words: [''], ja: '' }).text, 'It was [ __ ] cold.');
+});
+
+const at2 = (text, i) => ({ start: i * 2, end: i * 2 + 2, text });
+
+test('alignSentences は正しい番号ならそのまま返す', () => {
+  const cues = ['so today we', 'are going to', 'cook pasta'].map(at2);
+  const ok = [
+    { from: 0, to: 1, text: 'So today we are going to', ja: 'a' },
+    { from: 2, to: 2, text: 'cook pasta.', ja: 'b' },
+  ];
+  assert.equal(alignSentences(cues, ok), ok);
+});
+
+test('alignSentences は数え間違えた番号を語数から付け直す', () => {
+  const lines = ['so today we are', 'going to cook', 'pasta and then', 'we will eat it', 'together'];
+  const cues = lines.map(at2);
+  const wrong = [
+    { from: 0, to: 4, text: 'So today we are going to cook pasta.', ja: '今日はパスタを作ります。' },
+    { from: 9, to: 87, text: 'And then we will eat it together.', ja: 'それから一緒に食べます。' },
+  ];
+  const fixed = alignSentences(cues, wrong);
+  assert.deepEqual(
+    fixed.map(({ from, to }) => [from, to]),
+    [
+      [0, 1], // "pasta" は次の行の頭。行は分けず、近いほうの行の終わりに寄せる
+      [2, 4],
+    ],
+  );
+  assert.deepEqual(validateCaptionSet({ title: 't', sentences: fixed }, cues.length), []);
+});
+
+test('alignSentences は伏せ字を1語と数え、同じ行で終わる短い文は前とつなぐ', () => {
+  const cues = [`that was ${MASK} good okay yes`, 'and we left'].map(at2);
+  const wrong = [
+    { from: 0, to: 0, text: 'That was [[damn]] good.', ja: 'すごく良かった。' },
+    { from: 0, to: 0, text: 'Okay, yes.', ja: 'うん。' },
+    { from: 1, to: 1, text: 'And we left.', ja: '帰った。' },
+  ];
+  const fixed = alignSentences(cues, wrong);
+  assert.deepEqual(
+    fixed.map(({ from, to, text }) => [from, to, text]),
+    [
+      [0, 0, 'That was [[damn]] good. Okay, yes.'],
+      [1, 1, 'And we left.'],
+    ],
+  );
 });

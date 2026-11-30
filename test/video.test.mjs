@@ -11,6 +11,7 @@ import {
   GasError,
   groupTranscript,
   parseGasResponse,
+  quotaMessage,
   parseTime,
   parseYouTubeUrl,
   MAX_LINE_WORDS,
@@ -582,4 +583,18 @@ test('splitFilled は [[語]] を聞き取った語、[[?語]] を推測の語�
   ]);
   assert.deepEqual(splitFilled('No masks here.'), [{ text: 'No masks here.', filled: false }]);
   assert.deepEqual(splitFilled('[[damn]]'), [{ text: 'damn', filled: true, guessed: false }]);
+});
+
+test('quotaMessage は待っても直らない上限だけを見分け、parseGasResponse は再試行させない', () => {
+  const cap =
+    'Gemini API 429: { "error": { "code": 429, "message": "Your project has exceeded its monthly ' +
+    'spending cap. Please go to AI Studio", "status": "RESOURCE_EXHAUSTED" } }';
+  assert.match(quotaMessage(cap), /利用額が上限/);
+  const daily = 'Gemini API 429: GenerateRequestsPerDayPerProjectPerModel-FreeTier';
+  assert.match(quotaMessage(daily), /今日/);
+  assert.equal(quotaMessage('Gemini API 429: GenerateRequestsPerMinutePerProjectPerModel'), null);
+  assert.throws(
+    () => parseGasResponse({ ok: false, error: cap, retriable: true }),
+    (err) => err instanceof GasError && !err.retriable && /ai\.studio\/spend/.test(err.message),
+  );
 });

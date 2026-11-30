@@ -237,7 +237,11 @@ web/app.js videoPanel ──POST (text/plain)──▶ GAS doPost ──▶ Gemi
     空白だけの行が空行になって時刻と文が割れたファイルも読めるようにしてある。Gemini には
     **文の区切りと日本語訳だけ**を頼み、各文が何番目の字幕行から何番目までか (`from` / `to`) を
     答えさせる。時刻は `toTranscript` が字幕行から付けるので、Gemini に時刻を書かせない。
-    `validateCaptionSet` は「全行を順に1回ずつ使っているか」を見て、外れたら作り直す。
+    `validateCaptionSet` は「全行を順に1回ずつ使っているか」を見る。ただし軽いモデルは番号を
+    よく数え間違える (行を飛ばす・最後の番号を越える) ので、検証の前に `alignSentences` が
+    番号を付け直す: 文の英語の語数を字幕行の語数に当てはめ、境目を近い字幕行の終わりに寄せる
+    (同じ行で終わる短い文はつなぐ)。番号の誤りで作り直させると依頼が増えて利用額の上限に
+    届きやすく、作り直しでもまた間違えるため。
     字幕行は `CUES_PER_REQUEST` 行ずつに分けて頼む。GAS には動画を付けない文章だけの依頼で送る
     (`buildCaptionRequest`、videoUrl なし)。読み込んだ**字幕ファイル全体**は動画ごとに
     `saveCaptionFile` で残し (`english-training:captions`、新しい10本)、`entry.source = 'captions'`
@@ -265,6 +269,10 @@ web/app.js videoPanel ──POST (text/plain)──▶ GAS doPost ──▶ Gemi
   分けた区間・字幕行のまとまりは `mapPool` で同時に `video.concurrency` (3) 件まで送る
   (1件ずつ順番だと5分の字幕で20分ほどかかった。無料枠の回数制限 1分10〜15回に収まる数)。
   結果は元の順に並ぶ。GAS は区間ごとに同じ形の依頼を受けるだけなので変更不要。
+- **待っても直らない 429 は再試行しない** (`quotaMessage`)。GAS はどの 429 も retriable で返すが、
+  月の利用額の上限 (AI Studio の Spend cap) と1日の無料枠は、頼み直しても失敗するだけなので、
+  `parseGasResponse` が利用者向けの説明に置き換えて止める。GAS への fetch は 6.5 分で打ち切る
+  (`GAS_TIMEOUT_MS`。GAS の実行上限は6分。応答が来ないまま作成が止まらないように)。
 - **字幕ファイル方式は速いモデル (`video.captionModel` = `gemini-flash-lite-latest`) を使う**。
   区切りと翻訳だけの軽い仕事で、flash の「考える」時間は要らず、考える分で答えが切れる
   (MAX_TOKENS) ことも減る。404 なら `callCaptionGas` が `video.model` に戻す。
