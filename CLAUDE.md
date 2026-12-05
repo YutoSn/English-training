@@ -291,7 +291,8 @@ web/app.js videoPanel ──POST (text/plain)──▶ GAS doPost ──▶ Gemi
   選び直さずに残りだけ頼める。作成の鍵は `captionJobKey` / `aiJobKey` (同じ入力なら同じ鍵、
   分け方も同じなので終わった分をそのまま使える)。終われば `clearVideoJob`。
 - **再生中の行は `currentLineIndex` で決めてハイライト (`li.current`) し、固定された動画の
-  すぐ下へ自動スクロールする**。250ms ごとに再生位置を見る (`video.followTimer`、
+  すぐ下へ自動スクロールする**。置くのは上から2番目 (1つ前の行を動画のすぐ下に出し、直前の文も
+  読み返せるようにする)。250ms ごとに再生位置を見る (`video.followTimer`、
   `destroyVideoPlayer` で止める)。自分でスクロール (touchmove / wheel) したら4秒止める。
   固定エリアの「↕」でオフにでき、設定は保存する。
 - 再生は `web/youtube.js` (IFrame Player API) に閉じる。区間の終わりを知らせる

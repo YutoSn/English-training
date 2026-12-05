@@ -2144,7 +2144,11 @@ function videoViewer(entry) {
   let currentRow = -1;
   let autoScroll = loadAutoScroll();
 
-  /** 行を、固定された動画 (stage) のすぐ下に来るようにスクロールする。 */
+  /**
+   * 行を、固定された動画 (stage) のすぐ下に来るようにスクロールする。
+   * 再生中の行そのものではなく1つ前の行を渡し、再生中の行を上から2番目に置く
+   * (直前の文も読み返せるように)。
+   */
   function scrollToRow(li) {
     const below = stage.getBoundingClientRect().bottom;
     const top = li.getBoundingClientRect().top;
@@ -2166,7 +2170,9 @@ function videoViewer(entry) {
     if (!row) return;
     row.li.classList.add('current');
     const userScrolling = Date.now() - video.manualScrollAt < MANUAL_SCROLL_PAUSE_MS;
-    if (autoScroll && player.isPlaying() && !userScrolling) scrollToRow(row.li);
+    if (autoScroll && player.isPlaying() && !userScrolling) {
+      scrollToRow((rows[index - 1] ?? row).li);
+    }
   }
 
   clearInterval(video.followTimer);
