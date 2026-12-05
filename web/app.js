@@ -2068,7 +2068,7 @@ function videoViewer(entry) {
         onclick: () => {
           mode = m.id;
           saveSubtitleMode(mode);
-          refreshMode();
+          keepRowInPlace(refreshMode);
         },
       },
       m.label,
@@ -2143,6 +2143,25 @@ function videoViewer(entry) {
   let rows = [];
   let currentRow = -1;
   let autoScroll = loadAutoScroll();
+
+  /**
+   * 表示を切り替えても (日本語訳の有無で行の高さが変わる)、見ている行を画面の同じ位置に
+   * 保つ。見ている行は、再生中の行が画面に見えていればそれ、無ければ動画のすぐ下の行。
+   */
+  function keepRowInPlace(change) {
+    const below = stage.getBoundingClientRect().bottom;
+    const visible = (li) => {
+      const r = li.getBoundingClientRect();
+      return r.bottom > below && r.top < window.innerHeight;
+    };
+    const current = rows[currentRow]?.li;
+    const anchor =
+      current && visible(current) ? current : rows.map((r) => r.li).find(visible);
+    const before = anchor?.getBoundingClientRect().top;
+    change();
+    if (!anchor?.isConnected) return;
+    window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: 'instant' });
+  }
 
   /**
    * 行を、固定された動画 (stage) のすぐ下に来るようにスクロールする。

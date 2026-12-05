@@ -292,7 +292,8 @@ web/app.js videoPanel ──POST (text/plain)──▶ GAS doPost ──▶ Gemi
   分け方も同じなので終わった分をそのまま使える)。終われば `clearVideoJob`。
 - **再生中の行は `currentLineIndex` で決めてハイライト (`li.current`) し、固定された動画の
   すぐ下へ自動スクロールする**。置くのは上から2番目 (1つ前の行を動画のすぐ下に出し、直前の文も
-  読み返せるようにする)。250ms ごとに再生位置を見る (`video.followTimer`、
+  読み返せるようにする)。字幕の表示を切り替えたとき (日本語訳の有無で行の高さが変わる) は、
+  `keepRowInPlace` が見ている行 (再生中の行、見えていなければ動画のすぐ下の行) を同じ位置に保つ。250ms ごとに再生位置を見る (`video.followTimer`、
   `destroyVideoPlayer` で止める)。自分でスクロール (touchmove / wheel) したら4秒止める。
   固定エリアの「↕」でオフにでき、設定は保存する。
 - 再生は `web/youtube.js` (IFrame Player API) に閉じる。区間の終わりを知らせる
