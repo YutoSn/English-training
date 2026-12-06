@@ -105,7 +105,8 @@ scripts/lib/plan.mjs ──プロンプト+responseSchema──▶ Gemini API
 
 ### web/ の分割理由
 
-`web/diff.js` `web/store.js` `web/settings.js` `web/video.js` は DOM も browser API も触らない。
+`web/diff.js` `web/store.js` `web/settings.js` `web/video.js` `web/captions.js` `web/phrases.js` は
+DOM も browser API も触らない。
 `test/` から Node でそのまま import してテストするため。DOM 操作は `web/app.js`、
 音声は `web/speech.js`、YouTube プレーヤーは `web/youtube.js` に閉じる。この境界を越えると該当ロジックがテスト不能になる。
 
@@ -261,6 +262,16 @@ web/app.js videoPanel ──POST (text/plain)──▶ GAS doPost ──▶ Gemi
   - **AI が書き起こす**: 字幕の無い動画向け。Gemini が動画を聞いて時刻を見積もるので、
     区間の後ろほどずれることがある。以前は手で直す補正機能を置いていたが、使いにくかったので
     外し、正確な時刻が要るときは字幕ファイルを使う方針にした。
+- **覚えておきたいフレーズ (`web/phrases.js`)**: 字幕を作ったら (`entry.phrasesPending`)、
+  開いたときに `makePhrases` が、動画内でよく出てきて聞き取りにくいコロケーションを5〜8個
+  (`PHRASE_COUNT`) Gemini に選ばせ、`entry.phrases` に足す。字幕全体の英文だけを送る1回の依頼で、
+  `callCaptionGas` (速いモデル) に `phraseSchema` を渡す。字幕の作成とは別なので、失敗しても
+  字幕は使え、理由はシートに出す。どの文に出てくるかは Gemini に数えさせず、答えさせた
+  `forms` (字幕にそのまま出てくる形) を `findPhraseLines` が字幕から探す。見つからない
+  フレーズは `checkPhrases` が落とし、足りなければ作り直させる。表示は固定エリアの「📝」→
+  シートで、意味・聞こえ方のコツ・登場箇所 (いまの再生区間の行、▶ でその文から再生)。
+  フレーズの無い動画 (以前に保存したもの) はシートのボタンで作れ、「選び直す」もできる。
+  選んでいる間に再生区間などを変えても上書きしないよう、保存の直前に読み直して足す。
 - **(AI のとき) 長い区間は `splitRange` で約1分 (`video.chunkSeconds`) ずつに分けて作り、`mergeParts` で
   つなぐ**。Gemini の時刻は後ろほどずれ、3分の区間だと字幕全体が2分半ぶんにしか見えない
   ことがあるため、区間ごとに正しい開始位置 (`videoMetadata`) から数え直させる。境目の文は

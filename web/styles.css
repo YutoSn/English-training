@@ -451,3 +451,10 @@ mark.filled.guessed { border-bottom-style: dashed; }
 .player-stage .stage-row .segmented .btn { font-size: 0.82rem; padding: 0.2rem 0.3rem; }
 .player-stage .stage-row select { width: 4.6em; min-width: 0; padding: 0.3rem 0.2rem; }
 .player-stage .stage-row .icon-btn { flex: 0 0 auto; }
+
+/* 覚えておきたいフレーズ (📝 のシート) */
+.phrase-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+.phrase { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
+.phrase-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.phrase-sound { color: var(--muted); font-size: 0.85rem; margin-top: 0.15rem; }
+.phrase-lines { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.35rem; }
