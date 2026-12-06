@@ -6,6 +6,8 @@ import {
   findPhraseLines,
   phraseSchema,
   PHRASE_COUNT,
+  PHRASE_SOURCE_CHARS,
+  sampleLines,
 } from '../web/phrases.js';
 
 const lines = [
@@ -70,4 +72,23 @@ test('buildPhrasePrompt は字幕の英文と前回の問題点を渡し、ス�
   assert.match(prompt, /2回以上出てくるもの/);
   const { required } = phraseSchema.properties.phrases.items;
   assert.deepEqual(required, ['phrase', 'ja', 'sound', 'forms']);
+});
+
+test('buildPhrasePrompt は長い動画の字幕を全体から均等に抜き出して GAS の上限に収める', () => {
+  // 1時間超の動画相当: 1文 80 字 × 2000 文 = 16万字
+  const long = Array.from({ length: 2000 }, (_, i) => ({
+    start: i,
+    end: i + 1,
+    text: `Sentence number ${String(i).padStart(4, '0')} kind of goes on and on like this here.`,
+  }));
+  const prompt = buildPhrasePrompt({ transcript: long, feedback: ['x'.repeat(2000)] });
+  assert.ok(prompt.length < 60000, `prompt ${prompt.length} 字`); // gas/Code.gs の MAX_PROMPT_CHARS
+  assert.match(prompt, /均等に抜き出した/);
+  assert.match(prompt, /Sentence number 000\d/); // 前半も
+  assert.match(prompt, /Sentence number 19\d\d/); // 後半も入る
+
+  const short = sampleLines(['a', 'b']);
+  assert.deepEqual(short, { texts: ['a', 'b'], sampled: false });
+  assert.ok(sampleLines(long.map((l) => l.text)).texts.join('\n').length <= PHRASE_SOURCE_CHARS);
+  assert.doesNotMatch(buildPhrasePrompt({ transcript: lines }), /抜き出した/);
 });

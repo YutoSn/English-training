@@ -36,7 +36,36 @@ export function findPhraseLines(lines, forms) {
   return found;
 }
 
+/**
+ * プロンプトに載せる字幕の文字数の上限。GAS は 60000 字を超えるプロンプトを受け付けない
+ * (MAX_PROMPT_CHARS) ので、説明文と前回の問題点の分を残しておく。
+ */
+export const PHRASE_SOURCE_CHARS = 45000;
+
+/**
+ * 長い動画の字幕を上限に収める。先頭から切ると前半の表現ばかりになるので、全体から
+ * 均等に文を抜き出す (文の途中では切らない。コロケーションは文の中にあるため)。
+ */
+export function sampleLines(texts, budget = PHRASE_SOURCE_CHARS) {
+  const total = texts.reduce((sum, t) => sum + t.length + 1, 0);
+  if (total <= budget) return { texts, sampled: false };
+  const ratio = budget / total;
+  const kept = [];
+  let used = 0;
+  let acc = 0;
+  for (const text of texts) {
+    acc += ratio;
+    if (acc < 1) continue;
+    acc -= 1;
+    if (used + text.length + 1 > budget) break;
+    kept.push(text);
+    used += text.length + 1;
+  }
+  return { texts: kept, sampled: true };
+}
+
 export function buildPhrasePrompt({ transcript, feedback = [] }) {
+  const source = sampleLines(transcript.map((line) => plain(line.text)));
   const lines = [
     'あなたは日本人英語学習者のためのリスニング講師です。',
     '下は YouTube 動画の英語字幕です。この動画を聞き取りやすくするために、',
@@ -67,7 +96,11 @@ export function buildPhrasePrompt({ transcript, feedback = [] }) {
       ...feedback.map((f) => `- ${f}`),
     );
   }
-  lines.push('', '## 字幕', ...transcript.map((line) => plain(line.text)));
+  lines.push('', '## 字幕');
+  if (source.sampled) {
+    lines.push('(長い動画のため、字幕全体から均等に抜き出した文だけを載せています)');
+  }
+  lines.push(...source.texts);
   return lines.join('\n');
 }
 
