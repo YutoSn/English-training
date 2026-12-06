@@ -363,8 +363,8 @@ export function toTranscript(cues, sentences) {
 }
 
 /** GAS に送る本文 (文章だけの依頼。videoUrl を付けない)。 */
-export function buildCaptionRequest({ token, prompt, model }) {
-  return { token, model, prompt, schema: captionSchema };
+export function buildCaptionRequest({ token, prompt, model, schema = captionSchema }) {
+  return { token, model, prompt, schema };
 }
 
 /* ---------- 伏せ字を音声で聞き取る ---------- */

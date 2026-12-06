@@ -87,6 +87,7 @@ import {
   videoLabel,
 } from './video.js';
 import { createPlayer } from './youtube.js';
+import { buildPhrasePrompt, checkPhrases, findPhraseLines, phraseSchema } from './phrases.js';
 import {
   alignSentences,
   buildCaptionPrompt,
@@ -1192,7 +1193,8 @@ async function createVideoEntry({ videoId, start, end }, setStatus) {
   return runCreation({ job, total, label: '作成中', setStatus }, async (ctx) => {
     const set = await requestVideoSet({ videoId, start, end }, ctx);
     const id = `${videoId}@${start}-${end}`;
-    const entry = { id, videoId, start, end, createdAt: Date.now(), set };
+    // phrasesPending: 開いたときに「覚えておきたいフレーズ」を選ばせる (videoViewer)
+    const entry = { id, videoId, start, end, createdAt: Date.now(), set, phrasesPending: true };
     saveVideoEntry(entry);
     return entry;
   });
@@ -1210,17 +1212,18 @@ async function createVideoEntry({ videoId, start, end }, setStatus) {
  * 一度戻したら、このページを開いている間は戻したままにする。
  */
 let captionModelUnavailable = false;
-async function callCaptionGas(gasUrl, token, prompt) {
+async function callCaptionGas(gasUrl, token, prompt, schema) {
   const cfg = videoConfig(state.config);
   if (!captionModelUnavailable && cfg.captionModel && cfg.captionModel !== cfg.model) {
     try {
-      return await callGas(gasUrl, buildCaptionRequest({ token, prompt, model: cfg.captionModel }));
+      const model = cfg.captionModel;
+      return await callGas(gasUrl, buildCaptionRequest({ token, prompt, model, schema }));
     } catch (err) {
       if (!/Gemini API 404/.test(String(err?.message))) throw err;
       captionModelUnavailable = true;
     }
   }
-  return callGas(gasUrl, buildCaptionRequest({ token, prompt, model: cfg.model }));
+  return callGas(gasUrl, buildCaptionRequest({ token, prompt, model: cfg.model, schema }));
 }
 
 async function requestCaptionPart({ gasUrl, token, cues, part }) {
@@ -1331,6 +1334,7 @@ async function createCaptionEntry({ videoId, cues, allCues }, setStatus) {
     createdAt: Date.now(),
     source: 'captions',
     set: result,
+    phrasesPending: true, // 開いたときに「覚えておきたいフレーズ」を選ばせる (videoViewer)
   };
   saveVideoEntry(entry);
   return entry;
@@ -1840,6 +1844,66 @@ function videoPanel() {
   return frag;
 }
 
+/* ---- 覚えておきたいフレーズ ---- */
+
+/** フレーズを選んでいる最中の動画 (id) と、失敗したときの理由。 */
+const phraseJobs = new Set();
+const phraseErrors = new Map();
+
+/**
+ * 字幕から、覚えておくと聞きやすくなるフレーズ (コロケーション) を Gemini に選ばせる。
+ * 字幕ファイルと同じ文章だけの依頼で、速いモデルを使う。保存はしない。
+ */
+async function requestPhrases(transcript) {
+  const { gasUrl, token } = loadVideoConnection();
+  if (!gasUrl || !token) throw new Error('先に「接続設定」で GAS の URL と合言葉を保存してください');
+  const cfg = videoConfig(state.config);
+  let feedback = [];
+  for (let attempt = 1; attempt <= cfg.attempts; attempt++) {
+    const prompt = buildPhrasePrompt({ transcript, feedback });
+    let set;
+    try {
+      set = await callCaptionGas(gasUrl, token, prompt, phraseSchema);
+    } catch (err) {
+      if (retriable(err) && attempt < cfg.attempts) continue;
+      throw err;
+    }
+    const { phrases, errors } = checkPhrases(set, transcript, { strict: attempt < cfg.attempts });
+    if (!errors.length) return phrases;
+    feedback = errors.slice(0, 10);
+  }
+  throw new Error(`フレーズを選べませんでした: ${feedback.slice(0, 2).join(' / ')}`);
+}
+
+/**
+ * 動画のフレーズを選んで保存する。字幕とは別の依頼なので、失敗しても字幕はそのまま使える
+ * (理由は phraseErrors に残し、シートに出す)。終わったら、開いているビューアに知らせる。
+ */
+async function makePhrases(entry) {
+  if (phraseJobs.has(entry.id)) return;
+  phraseJobs.add(entry.id);
+  phraseErrors.delete(entry.id);
+  video.phrasesChanged?.(entry.id);
+  let phrases;
+  try {
+    phrases = await requestPhrases(entry.set.transcript);
+  } catch (err) {
+    phraseErrors.set(entry.id, err.message);
+  }
+  phraseJobs.delete(entry.id);
+  // 選んでいる間に再生区間などが変わっているかもしれないので、保存データを読み直して足す
+  const latest = loadVideoLibrary().find((e) => e.id === entry.id);
+  if (latest) {
+    if (phrases) latest.phrases = phrases;
+    delete latest.phrasesPending;
+    saveVideoEntry(latest);
+  }
+  video.phrasesChanged?.(entry.id, latest);
+  if (phrases && video.entryId === entry.id) {
+    toast(`📝 覚えておきたいフレーズを ${phrases.length} 個選びました`);
+  }
+}
+
 function videoViewer(entry) {
   const { set } = entry;
   // 字幕ファイルから作った動画。範囲の外は AI では作らない (時刻の正確さが混ざるため)。
@@ -2031,6 +2095,10 @@ function videoViewer(entry) {
     el('h2', { class: 'stage-title', title: set.title }, set.title),
     addButton,
     iconButton('再生区間', '⏱', () => openSheet('⏱ 再生区間', rangeCard)),
+    iconButton('覚えておきたいフレーズ', '📝', () => {
+      renderPhrases();
+      openSheet('📝 覚えておきたいフレーズ', phraseBox);
+    }),
     iconButton('保存した動画', '📂', () => video.openLibrary?.()),
   );
 
@@ -2231,10 +2299,96 @@ function videoViewer(entry) {
   // 見出しと自動スクロールは固定エリアへ移したので、字幕カードは字幕だけ。
   const subtitleCard = el('div', { class: 'card' }, noneNote, transcriptList);
 
+  /* ---- 覚えておきたいフレーズ (📝 のシート) ---- */
+  const phraseBox = el('div', { class: 'phrase-box' });
+
+  function renderPhrases() {
+    const running = phraseJobs.has(entry.id);
+    const error = phraseErrors.get(entry.id);
+    const phrases = entry.phrases ?? [];
+    // 登場箇所は、いま字幕に出ている行 (再生区間の内側) から探す
+    const lines = rows.map((r) => r.line);
+    const items = phrases.map((p) => {
+      const hits = findPhraseLines(lines, p.forms);
+      return el(
+        'li',
+        { class: 'phrase' },
+        el(
+          'div',
+          { class: 'phrase-head' },
+          el('strong', {}, p.phrase),
+          el('span', { class: 'meta' }, hits.length ? `${hits.length}回` : 'この区間には無し'),
+        ),
+        el('div', {}, p.ja),
+        el('div', { class: 'phrase-sound' }, `🔊 ${p.sound}`),
+        hits.length
+          ? el(
+              'div',
+              { class: 'phrase-lines' },
+              hits.map((i) =>
+                el(
+                  'button',
+                  {
+                    class: 'btn small',
+                    'aria-label': `${formatTime(lines[i].start)} の文を再生`,
+                    onclick: () => {
+                      closeSheet();
+                      playRow(lines[i])();
+                    },
+                  },
+                  `▶ ${formatTime(lines[i].start)}`,
+                ),
+              ),
+            )
+          : null,
+      );
+    });
+    phraseBox.replaceChildren(
+      el(
+        'p',
+        { class: 'meta' },
+        'この動画でよく出てくる、覚えておくと聞き取りやすくなる表現です。' +
+          '▶ でその文から再生します。',
+      ),
+      items.length ? el('ol', { class: 'phrase-list' }, items) : null,
+      running ? el('p', { class: 'meta' }, '⏳ フレーズを選んでいます…') : null,
+      error ? el('p', { class: 'meta error' }, `⚠ ${error}`) : null,
+      !running && !items.length && !error
+        ? el('p', { class: 'meta' }, 'まだフレーズがありません。')
+        : null,
+      el(
+        'div',
+        { class: 'controls' },
+        el(
+          'button',
+          {
+            class: 'btn small',
+            disabled: running ? 'disabled' : null,
+            onclick: () => makePhrases(entry),
+          },
+          items.length ? '↻ 選び直す' : '📝 フレーズを選ぶ',
+        ),
+      ),
+    );
+  }
+
+  // 選び終わったら (このビューアを開き直していても) 保存データを取り込んで描き直す
+  video.phrasesChanged = (id, latest) => {
+    if (id !== entry.id) return;
+    if (latest) {
+      entry.phrases = latest.phrases;
+      delete entry.phrasesPending;
+    }
+    renderPhrases();
+  };
+
   refreshRange();
   renderTranscript();
   refreshMode();
   refreshPlayMode();
+  renderPhrases();
+  // 新しく作った字幕は、開いたときにフレーズを選ばせる (字幕の作成とは別の依頼)
+  if (entry.phrasesPending) makePhrases(entry);
   return [stage, subtitleCard];
 }
 
